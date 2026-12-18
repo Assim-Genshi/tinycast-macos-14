@@ -1,22 +1,20 @@
 import SwiftUI
 
 private struct ModeSwitchKeyframe: Animatable {
-    var scale: Double = 1.0
     var glowOpacity: Double = 0.0
     var glowRadius: Double = 0.0
     var hazeOpacity: Double = 0.0
     var hazeRadius: Double = 0.0
 
     typealias AP = AnimatablePair<Double, Double>
-    var animatableData: AnimatablePair<AP, AnimatablePair<AP, Double>> {
+    var animatableData: AnimatablePair<AP, AP> {
         get {
-            .init(.init(scale, glowOpacity), .init(.init(glowRadius, hazeOpacity), hazeRadius))
+            .init(.init(glowOpacity, glowRadius), .init(hazeOpacity, hazeRadius))
         }
         set {
-            scale = newValue.first.first
-            glowOpacity = newValue.first.second
-            glowRadius = newValue.second.first.first
-            hazeOpacity = newValue.second.first.second
+            glowOpacity = newValue.first.first
+            glowRadius = newValue.first.second
+            hazeOpacity = newValue.second.first
             hazeRadius = newValue.second.second
         }
     }
@@ -37,6 +35,7 @@ struct RootPaletteView: View {
     @EnvironmentObject private var frequentEmoji: FrequentEmojiStore
     /// Observed so a skin tone changed in Settings re-renders the grid glyphs immediately.
     @ObservedObject private var settings = AppCore.shared.settings
+    @ObservedObject private var fileSearch = AppCore.shared.fileSearch
     @FocusState private var searchFocused: Bool
     @State private var showActions = false
     @State private var showAppMenu = false
@@ -76,7 +75,7 @@ struct RootPaletteView: View {
     }
     /// Flat grid order across sections — what `vm.selection` indexes in emoji mode.
     private var emojiResults: [EmojiEntry] { emojiSections.flatMap(\.entries) }
-    private var fileResults: [FileSearchItem] { core.fileSearch.results }
+    private var fileResults: [FileSearchItem] { fileSearch.results }
 
     /// Inline calculator answer for the current query, live in both the launcher and Calculator History search; when present it occupies flat selection index 0 so rows shift by `calcCount`.
     private var calcResult: CalcResult? {
@@ -212,12 +211,15 @@ struct RootPaletteView: View {
                 searchFocused = true
                 showActions = false
                 showAppMenu = false
+                if vm.mode == .files {
+                    fileSearch.search(query: vm.query)
+                }
             }
             .onChange(of: vm.query) {
                 Task { @MainActor in vm.selection = 0 }
                 scroll = ScrollIntent(kind: .top)
                 if vm.mode == .files {
-                    core.fileSearch.search(query: vm.query)
+                    fileSearch.search(query: vm.query)
                 }
             }
             .onChange(of: vm.mode) {
@@ -226,7 +228,7 @@ struct RootPaletteView: View {
                 scroll = ScrollIntent(kind: .top)
                 modeSwitchTrigger += 1
                 if vm.mode == .files {
-                    core.fileSearch.search(query: vm.query)
+                    fileSearch.search(query: vm.query)
                 }
             }
             .onChange(of: vm.resetToken) {
@@ -355,6 +357,11 @@ struct RootPaletteView: View {
             }
             .onKeyPress(.tab) {
                 if menuOpen { return .handled }
+                if core.settings.fileSearchQuickKey == .tab {
+                    let target: PaletteMode = vm.mode == .files ? .launcher : .files
+                    DispatchQueue.main.async { vm.mode = target }
+                    return .handled
+                }
                 toggleMode()
                 return .handled
             }
@@ -415,9 +422,10 @@ struct RootPaletteView: View {
         let hist = vm.mode == .calculatorHistory ? histResults : []
         let emojiSections = vm.mode == .emoji ? emojiSections : []
         let emojis = emojiSections.flatMap(\.entries)
+        let files = vm.mode == .files ? fileResults : []
         let calc = calcResult
         let offset = calc == nil ? 0 : 1
-        let count = apps.count + offset + clips.count + hist.count + emojis.count
+        let count = apps.count + offset + clips.count + hist.count + emojis.count + files.count
         let sel = count == 0 ? 0 : min(max(vm.selection, 0), count - 1)
         let calcSelected = calc != nil && sel == 0
         let calcActionable = calcSelected && calc?.isActionable == true
@@ -430,18 +438,16 @@ struct RootPaletteView: View {
 
         VStack(spacing: 0) {
             header
-            if !isCollapsed {
-                content(
-                    apps: apps, clips: clips, hist: hist, emojiSections: emojiSections, calc: calc,
-                    selection: sel, favoriteCount: favoriteCount, showSections: showSections
-                )
-                .clipped()
-            }
+            content(
+                apps: apps, clips: clips, hist: hist, emojiSections: emojiSections, calc: calc,
+                selection: sel, favoriteCount: favoriteCount, showSections: showSections
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
-            if !isCollapsed {
-                bottomBar(pillLabel: pillLabel, showActionGroup: showActionGroup)
-            }
+            bottomBar(pillLabel: pillLabel, showActionGroup: showActionGroup)
         }
         .overlay { menuBackdropOverlay }
         .overlay(alignment: .bottomLeading) { appMenuOverlay }
@@ -455,14 +461,9 @@ struct RootPaletteView: View {
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
         .keyframeAnimator(initialValue: ModeSwitchKeyframe(), trigger: modeSwitchTrigger) { content, value in
             content
-                .scaleEffect(value.scale)
                 .shadow(color: Color("accent").opacity(value.glowOpacity), radius: value.glowRadius)
                 .shadow(color: Color("accent").opacity(value.hazeOpacity), radius: value.hazeRadius)
         } keyframes: { _ in
-            KeyframeTrack(\.scale) {
-                SpringKeyframe(1.018, duration: 0.16, spring: .bouncy)
-                SpringKeyframe(1.0, duration: 0.20, spring: .snappy)
-            }
             KeyframeTrack(\.glowOpacity) {
                 CubicKeyframe(0.40, duration: 0.08)
                 CubicKeyframe(0.15, duration: 0.20)
@@ -490,7 +491,7 @@ struct RootPaletteView: View {
         .shadow(color: Color.black.opacity(0.30), radius: 30, x: 0, y: 0)
         .padding(.horizontal, 100)
         .padding(.vertical, 70)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -710,17 +711,24 @@ struct RootPaletteView: View {
                 EmptyResults(text: "No files found")
             } else {
                 let selected = fileResults.indices.contains(selection) ? fileResults[selection] : nil
-                FileList(
-                    results: fileResults,
-                    selectedID: selected?.id,
-                    scroll: scroll,
-                    onSelect: { item in vm.selection = fileResults.firstIndex(of: item) ?? 0 },
-                    onActivate: { item in core.openFile(item) },
-                    onActions: { item in
-                        if let index = fileResults.firstIndex(of: item) { vm.selection = index }
-                        openActions()
-                    }
-                )
+                HStack(spacing: 0) {
+                    FileList(
+                        results: fileResults,
+                        selectedID: selected?.id,
+                        scroll: scroll,
+                        onSelect: { item in vm.selection = fileResults.firstIndex(of: item) ?? 0 },
+                        onActivate: { item in core.openFile(item) },
+                        onActions: { item in
+                            if let index = fileResults.firstIndex(of: item) { vm.selection = index }
+                            openActions()
+                        }
+                    )
+                    .frame(width: Theme.Size.clipboardListWidth)
+                    Rectangle()
+                        .fill(Theme.Colors.separator)
+                        .frame(width: 1)
+                    FilePreview(item: selected)
+                }
             }
         }
     }

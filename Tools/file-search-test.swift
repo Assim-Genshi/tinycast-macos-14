@@ -38,6 +38,18 @@ struct FileSearchTests {
         check("abbreviated parent path replaces home with tilde", testItem.abbreviatedParentPath == "~/Developer/fsearch")
         check("size is formatted", !testItem.formattedSize.isEmpty)
         check("is not directory", !testItem.isDirectory)
+        check("is not image", !testItem.isImage)
+        check("is text previewable", testItem.isTextPreviewable)
+
+        let imgItem = FileSearchItem(
+            path: "\(home)/Pictures/photo.png",
+            kind: .file,
+            size: 2048,
+            mtime: Date(),
+            score: 100
+        )
+        check("is image for png", imgItem.isImage)
+        check("is not text previewable for png", !imgItem.isTextPreviewable)
 
         let dirItem = FileSearchItem(
             path: "\(home)/Developer/fsearch",
@@ -48,6 +60,7 @@ struct FileSearchTests {
         )
         check("directory formatted size is empty", dirItem.formattedSize == "")
         check("is directory", dirItem.isDirectory)
+        check("directory is not image", !dirItem.isImage)
 
         // MARK: - JSON Decoding
 

@@ -4,8 +4,6 @@ import SwiftUI
 
 /// Borderless floating panel that hosts the SwiftUI command palette.
 final class PalettePanel: NSPanel {
-    /// Called for a bare backspace before it reaches the field editor (return true to consume); the field editor swallows plain backspace itself, so SwiftUI `onKeyPress` up the hierarchy never sees it.
-    var onBareBackspace: (() -> Bool)?
     /// Arms the hover highlight from `sendEvent` — the one place both event streams pass through, so a keyboard-driven scroll under a still pointer never fires `.mouseMoved` and hover stays disarmed. Also carries the caret-hide hook fired when a footer menu opens.
     weak var paletteViewModel: PaletteViewModel? {
         didSet {
@@ -33,17 +31,26 @@ final class PalettePanel: NSPanel {
         case .keyDown: paletteViewModel?.hoverHighlightArmed = false
         default: break
         }
+        // In-palette quick jump to file search via fn key.
+        if event.type == .flagsChanged,
+            event.keyCode == 63,
+            AppCore.shared.settings.fileSearchQuickKey == .fn {
+            let isDown = event.modifierFlags.contains(.function)
+            let otherModifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if isDown, otherModifiers.isEmpty, let vm = paletteViewModel, !vm.menuOpen {
+                if vm.mode == .files {
+                    vm.prepare(mode: .launcher)
+                } else {
+                    vm.prepare(mode: .files)
+                }
+                return
+            }
+        }
         // A footer menu owns the keyboard: the search field stays first responder (no focus swap, so nothing reflows) with only its caret hidden; swallow text-editing keystrokes before the field editor consumes them, but let shortcut chords (⌘K, ⌘⌫) and menu-nav keys reach SwiftUI's onKeyPress.
         if event.type == .keyDown,
             paletteViewModel?.menuOpen == true,
             event.modifierFlags.isDisjoint(with: [.command, .control]),
             !Self.menuNavKeys.contains(Int(event.keyCode)) {
-            return
-        }
-        if event.type == .keyDown,
-            Int(event.keyCode) == kVK_Delete,
-            event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
-            onBareBackspace?() == true {
             return
         }
         super.sendEvent(event)

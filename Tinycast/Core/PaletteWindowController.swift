@@ -120,31 +120,24 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             .environmentObject(core.frequentEmoji)
             .environmentObject(core.runningApps)
             .environmentObject(core.hotKeys)
+            .environmentObject(core.fileSearch)
         let panel = PalettePanel(rootView: root)
         panel.delegate = self
         panel.paletteViewModel = core.palette
-        // Backspace in an already-empty search backs out of a sub-screen to a fresh root launcher; `prepare` clears state and re-focuses the field.
-        panel.onBareBackspace = { [weak self] in
-            guard let vm = self?.core.palette, vm.mode != .launcher, vm.query.isEmpty else {
-                return false
-            }
-            vm.prepare(mode: .launcher)
-            return true
-        }
         self.panel = panel
         return panel
     }
 
-    /// Resize the panel to the given collapsed state, keeping the top edge anchored. Applied even while hidden (e.g. compact toggled in Settings) so the window is already correctly sized before the next show — otherwise the list would mount at the stale size and open scrolled up.
+    /// Resize the panel to match the window frame. Applied while keeping the top edge anchored.
     func applyCollapsed(_ collapsed: Bool) {
         guard let panel else { return }
         positionPanel(panel, collapsed: collapsed)
     }
 
-    /// Size the panel to compact/expanded height (width fixed) and place it against the session anchor so its top edge stays put and the list grows downward. Resize is instant (no animation, matching Raycast).
-    private func positionPanel(_ panel: NSPanel, collapsed: Bool) {
+    /// Fixed palette height and placement against the session anchor so the top edge stays put with zero transformation.
+    private func positionPanel(_ panel: NSPanel, collapsed: Bool = false) {
         guard let anchor = resolveAnchor() else { return }
-        let height = collapsed ? Theme.Size.compactHeight : Theme.Size.panelHeight
+        let height = Theme.Size.panelHeight
         let frame = NSRect(
             x: anchor.x, y: anchor.topEdgeY - height, width: Theme.Size.panelWidth, height: height)
         panel.setFrame(frame, display: true)

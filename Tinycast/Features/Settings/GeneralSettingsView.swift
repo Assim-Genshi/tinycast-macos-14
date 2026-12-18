@@ -49,6 +49,34 @@ struct GeneralSettingsView: View {
                 ) {
                     ShortcutRecorder(action: .togglePalette)
                 }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: "Search Files",
+                    subtitle: "Summon file search directly.",
+                    systemImage: "doc.text.magnifyingglass",
+                    tint: .orange
+                ) {
+                    ShortcutRecorder(action: .toggleFiles)
+                }
+            }
+
+            SettingsCard(header: "File Search") {
+                SettingsRow(
+                    title: "In-Palette Shortcut",
+                    subtitle: "Switch to file search when Tinycast is already open.",
+                    systemImage: "keyboard",
+                    tint: .blue
+                ) {
+                    Picker("", selection: $settings.fileSearchQuickKey) {
+                        ForEach(FileSearchQuickKey.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                }
             }
 
             SettingsCard(header: "Search") {

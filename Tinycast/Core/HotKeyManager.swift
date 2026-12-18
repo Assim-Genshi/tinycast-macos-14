@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 
 /// Owns all global shortcut bindings: persistence, Carbon registration (via `HotKeyCenter`), conflict lookup, and dispatch.
@@ -6,8 +7,11 @@ final class HotKeyManager: ObservableObject {
     var onTogglePalette: (() -> Void)?
     var onToggleClipboard: (() -> Void)?
     var onToggleEmoji: (() -> Void)?
+    var onToggleFiles: (() -> Void)?
     var onRunCustomCommand: ((UUID) -> Void)?
     var onRunWindowCommand: ((WindowCommand.ID) -> Void)?
+
+    var isRecording: Bool { recordingAction != nil }
 
     /// The recorder currently capturing keystrokes, or `nil`; keeping this as plain app state makes recorders glitch-free, and any active recorder pauses Carbon so the typed combo can't fire a hotkey.
     @Published var recordingAction: HotKeyAction? {
@@ -23,6 +27,7 @@ final class HotKeyManager: ObservableObject {
         register(.togglePalette)
         register(.toggleClipboard)
         register(.toggleEmoji)
+        register(.toggleFiles)
         for bundleID in boundBundleIDs { register(.app(bundleID: bundleID)) }
         for bundleID in boundPaneBundleIDs { register(.settingsPane(bundleID: bundleID)) }
         let stale = Set(boundCustomCommandIDs).subtracting(customCommandIDs)
@@ -52,12 +57,23 @@ final class HotKeyManager: ObservableObject {
             .compactMap(UUID.init(uuidString:))
     }
 
+    /// Whether file search global shortcut is currently bound to fn+Space.
+    var isFilesShortcutFnSpace: Bool {
+        guard let shortcut = shortcut(for: .toggleFiles) else { return false }
+        return shortcut.carbonKeyCode == kVK_Space && (shortcut.carbonModifiers & KeyShortcut.fnModifierMask != 0)
+    }
+
     func shortcut(for action: HotKeyAction) -> KeyShortcut? {
         // The stored value is a JSON *string* (a legacy package format); anything else reads as unbound.
-        guard
-            let json = UserDefaults.standard.string(forKey: action.defaultsKey),
-            let data = json.data(using: .utf8)
-        else { return nil }
+        guard let json = UserDefaults.standard.string(forKey: action.defaultsKey) else {
+            // Default to fn+Space for file search when no binding has been stored.
+            if action == .toggleFiles, UserDefaults.standard.object(forKey: action.defaultsKey) == nil {
+                return KeyShortcut.defaultToggleFiles
+            }
+            return nil
+        }
+        if json.isEmpty { return nil }
+        guard let data = json.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(KeyShortcut.self, from: data)
     }
 
@@ -70,7 +86,11 @@ final class HotKeyManager: ObservableObject {
             UserDefaults.standard.set(json, forKey: action.defaultsKey)
             register(action)
         } else {
-            UserDefaults.standard.removeObject(forKey: action.defaultsKey)
+            if action == .toggleFiles {
+                UserDefaults.standard.set("", forKey: action.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: action.defaultsKey)
+            }
             center.unregister(id: action.defaultsKey)
         }
         switch action {
@@ -86,14 +106,14 @@ final class HotKeyManager: ObservableObject {
             var set = Set(boundCustomCommandIDs)
             if shortcut == nil { set.remove(id) } else { set.insert(id) }
             persistBoundCustomCommandIDs(set)
-        case .togglePalette, .toggleClipboard, .toggleEmoji, .windowCommand:
+        case .togglePalette, .toggleClipboard, .toggleEmoji, .toggleFiles, .windowCommand:
             break
         }
     }
 
     /// The display name of whatever else `shortcut` is bound to (or `nil` if free), driving the recorder's "Used by …" message.
     func conflictOwner(of shortcut: KeyShortcut, excluding action: HotKeyAction) -> String? {
-        var candidates: [HotKeyAction] = [.togglePalette, .toggleClipboard, .toggleEmoji]
+        var candidates: [HotKeyAction] = [.togglePalette, .toggleClipboard, .toggleEmoji, .toggleFiles]
         candidates += boundBundleIDs.map { .app(bundleID: $0) }
         candidates += boundPaneBundleIDs.map { .settingsPane(bundleID: $0) }
         candidates += boundCustomCommandIDs.map { .customCommand(id: $0) }
@@ -113,6 +133,8 @@ final class HotKeyManager: ObservableObject {
             return "Clipboard History"
         case .toggleEmoji:
             return "Emoji & Symbols"
+        case .toggleFiles:
+            return "Search Files"
         case .app(let bundleID):
             let apps = AppCore.shared.appIndex.apps
             return apps.first { $0.kind == .application && $0.bundleID == bundleID }?.name
@@ -140,6 +162,7 @@ final class HotKeyManager: ObservableObject {
         case .togglePalette: onTogglePalette?()
         case .toggleClipboard: onToggleClipboard?()
         case .toggleEmoji: onToggleEmoji?()
+        case .toggleFiles: onToggleFiles?()
         case .app(let bundleID): AppLauncher.toggle(bundleID: bundleID)
         case .settingsPane(let bundleID): AppLauncher.openSettingsPane(bundleID: bundleID)
         case .customCommand(let id): onRunCustomCommand?(id)

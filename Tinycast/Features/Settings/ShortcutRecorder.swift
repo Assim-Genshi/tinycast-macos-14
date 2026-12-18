@@ -122,7 +122,7 @@ private final class CaptureSession: ObservableObject {
 
     func start(action: HotKeyAction, hotKeys: HotKeyManager) {
         stop()
-        heldModifiers = NSEvent.modifierFlags.intersection([.command, .option, .control, .shift])
+        heldModifiers = NSEvent.modifierFlags.intersection([.command, .option, .control, .shift, .function])
 
         // The handlers run on the main thread but AppKit predates actor annotations, hence assumeIsolated; only Sendable event pieces (key code, flags) cross in.
         if let monitor = NSEvent.addLocalMonitorForEvents(
@@ -143,7 +143,7 @@ private final class CaptureSession: ObservableObject {
         if let monitor = NSEvent.addLocalMonitorForEvents(
             matching: .flagsChanged,
             handler: { [weak self] event in
-                let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+                let flags = event.modifierFlags.intersection([.command, .option, .control, .shift, .function])
                 MainActor.assumeIsolated { self?.heldModifiers = flags }
                 return event
             }) {
@@ -184,7 +184,7 @@ private final class CaptureSession: ObservableObject {
     private func handleKeyDown(
         keyCode: Int, flags: NSEvent.ModifierFlags, action: HotKeyAction, hotKeys: HotKeyManager
     ) {
-        let bareKey = flags.isDisjoint(with: [.command, .option, .control, .shift])
+        let bareKey = flags.isDisjoint(with: [.command, .option, .control, .shift, .function])
 
         if bareKey, keyCode == kVK_Escape {
             hotKeys.recordingAction = nil

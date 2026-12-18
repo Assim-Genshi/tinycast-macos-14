@@ -24,6 +24,23 @@ enum PopToRootTimeout: Int, CaseIterable, Identifiable, Sendable {
     var interval: TimeInterval { TimeInterval(rawValue) }
 }
 
+/// In-palette shortcut key to jump to File Search when Tinycast is open.
+enum FileSearchQuickKey: String, CaseIterable, Identifiable, Sendable {
+    case fn
+    case tab
+    case none
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .fn: return "Function (fn / Globe)"
+        case .tab: return "Tab (⇥)"
+        case .none: return "Disabled"
+        }
+    }
+}
+
 @MainActor
 final class AppSettings: ObservableObject {
     private let defaults = UserDefaults.standard
@@ -48,6 +65,12 @@ final class AppSettings: ObservableObject {
         static let windowManagementShowInLauncher = "windowManagementShowInLauncher"
         static let windowGap = "windowManagementGap"
         static let windowCycleOnRepeat = "windowManagementCycleOnRepeat"
+        static let fileSearchQuickKey = "fileSearchQuickKey"
+    }
+
+    /// Key that jumps directly to file search while Tinycast is open.
+    @Published var fileSearchQuickKey: FileSearchQuickKey {
+        didSet { defaults.set(fileSearchQuickKey.rawValue, forKey: Key.fileSearchQuickKey) }
     }
 
     /// Folders (and individual `.app` bundles) `AppIndex` scans, in scan order. Editing this re-indexes — `AppIndex.start(settings:)` observes it.
@@ -207,5 +230,7 @@ final class AppSettings: ObservableObject {
         // Unset reads as 0, which is the intended default anyway — no gap.
         windowGap = defaults.integer(forKey: Key.windowGap)
         windowCycleOnRepeat = defaults.bool(forKey: Key.windowCycleOnRepeat)
+        fileSearchQuickKey =
+            defaults.string(forKey: Key.fileSearchQuickKey).flatMap(FileSearchQuickKey.init) ?? .fn
     }
 }

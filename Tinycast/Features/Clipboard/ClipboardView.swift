@@ -199,13 +199,30 @@ enum ClipboardActionsMenu {
     }
 }
 
-private struct ClipboardRow: View {
-    let item: ClipboardItem
+/// An SF Symbol centered on a rounded tile, sized to match the launcher's app icon thumbnail shape.
+struct GlyphTile: View {
+    let systemName: String
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Theme.Radius.thumbnail, style: .continuous)
+            .fill(Theme.Colors.controlSurface)
+            .frame(width: Theme.Size.rowIcon, height: Theme.Size.rowIcon)
+            .overlay(
+                Image(systemName: systemName)
+                    .font(.system(size: 12))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.secondary)
+            )
+    }
+}
+
+/// Reusable split-view list row with a leading thumbnail/icon and single-line truncated title.
+struct SplitRow<Icon: View>: View {
+    let title: String
     let selected: Bool
-    let imageURL: URL?
+    @ViewBuilder let icon: () -> Icon
     @State private var hovered = false
 
-    /// Selection wins over hover when a row is both; otherwise hover shows its fainter layer.
     private var fill: Color {
         if selected { return Theme.Colors.selection }
         if hovered { return Theme.Colors.rowHover }
@@ -214,8 +231,8 @@ private struct ClipboardRow: View {
 
     var body: some View {
         HStack(spacing: Theme.Spacing.lg) {
-            thumbnail
-            Text(previewText)
+            icon()
+            Text(title)
                 .font(Theme.Typography.menuRow)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -228,6 +245,18 @@ private struct ClipboardRow: View {
                 .fill(fill)
         )
         .armedHover($hovered)
+    }
+}
+
+private struct ClipboardRow: View {
+    let item: ClipboardItem
+    let selected: Bool
+    let imageURL: URL?
+
+    var body: some View {
+        SplitRow(title: previewText, selected: selected) {
+            thumbnail
+        }
     }
 
     private var previewText: String {
@@ -244,7 +273,7 @@ private struct ClipboardRow: View {
     private var thumbnail: some View {
         switch item.kind {
         case .text:
-            glyphTile("doc.text")
+            GlyphTile(systemName: "doc.text")
         case .image:
             AsyncThumbnail(url: imageURL, maxPixel: 64) { image in
                 image
@@ -254,27 +283,14 @@ private struct ClipboardRow: View {
                     .clipShape(
                         RoundedRectangle(cornerRadius: Theme.Radius.thumbnail, style: .continuous))
             } placeholder: {
-                glyphTile("photo")
+                GlyphTile(systemName: "photo")
             }
         }
     }
-
-    /// An SF Symbol centered on a rounded tile, sized to match the launcher's app icon so text and image rows share one thumbnail shape.
-    private func glyphTile(_ systemName: String) -> some View {
-        RoundedRectangle(cornerRadius: Theme.Radius.thumbnail, style: .continuous)
-            .fill(Theme.Colors.controlSurface)
-            .frame(width: Theme.Size.rowIcon, height: Theme.Size.rowIcon)
-            .overlay(
-                Image(systemName: systemName)
-                    .font(.system(size: 12))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.secondary)
-            )
-    }
 }
 
-/// Renders a downsampled clipboard thumbnail, decoding misses off the main thread (cache hits resolve on the first tick, misses show `placeholder`); `content` styles the loaded image per site.
-private struct AsyncThumbnail<Content: View, Placeholder: View>: View {
+/// Renders a downsampled image thumbnail, decoding misses off the main thread; content styles the loaded image.
+struct AsyncThumbnail<Content: View, Placeholder: View>: View {
     let url: URL?
     let maxPixel: CGFloat
     @ViewBuilder let content: (Image) -> Content
@@ -356,35 +372,17 @@ struct ClipboardPreview: View {
     }
 }
 
-/// The "Information" block under the preview (label/value rows split by hairlines); disk- or full-text-touching details are gathered off the main actor per selection so clicking huge entries never hitches.
-private struct ClipboardInfoSection: View {
-    let item: ClipboardItem
-    let imageURL: URL?
+/// A single label/value row in the preview's Information table.
+struct DetailInfoRow: Identifiable {
+    let label: String
+    let value: String
+    var icon: NSImage?
+    var id: String { label }
+}
 
-    @State private var details = Details()
-
-    private struct Details: Equatable, Sendable {
-        var characters: Int?
-        var words: Int?
-        var pixelSize: CGSize?
-        var fileBytes: Int?
-    }
-
-    private struct InfoRow: Identifiable {
-        let label: String
-        let value: String
-        var icon: NSImage?
-        var id: String { label }
-    }
-
-    /// Relative day name plus exact time ("Today at 1:22:57 AM"); shared because `DateFormatter` is expensive to build.
-    @MainActor private static let copiedFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .medium
-        formatter.doesRelativeDateFormatting = true
-        return formatter
-    }()
+/// The reusable "Information" block under the preview (label/value rows split by hairlines).
+struct DetailInfoSection: View {
+    let rows: [DetailInfoRow]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
@@ -392,7 +390,6 @@ private struct ClipboardInfoSection: View {
                 .font(Theme.Typography.sectionHeader)
                 .foregroundStyle(.secondary)
             VStack(spacing: 0) {
-                let rows = self.rows
                 ForEach(rows) { row in
                     if row.id != rows.first?.id { Divider() }
                     HStack(spacing: Theme.Spacing.sm) {
@@ -411,37 +408,65 @@ private struct ClipboardInfoSection: View {
             }
         }
         .padding(.top, Theme.Spacing.xl)
-        .task(id: item.id) { await loadDetails() }
+    }
+}
+
+/// The "Information" block under the clipboard preview; disk- or full-text-touching details are gathered off the main actor per selection so clicking huge entries never hitches.
+private struct ClipboardInfoSection: View {
+    let item: ClipboardItem
+    let imageURL: URL?
+
+    @State private var details = Details()
+
+    private struct Details: Equatable, Sendable {
+        var characters: Int?
+        var words: Int?
+        var pixelSize: CGSize?
+        var fileBytes: Int?
     }
 
-    private var rows: [InfoRow] {
-        var rows: [InfoRow] = []
+    /// Relative day name plus exact time ("Today at 1:22:57 AM"); shared because `DateFormatter` is expensive to build.
+    @MainActor private static let copiedFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .medium
+        formatter.doesRelativeDateFormatting = true
+        return formatter
+    }()
+
+    var body: some View {
+        DetailInfoSection(rows: rows)
+            .task(id: item.id) { await loadDetails() }
+    }
+
+    private var rows: [DetailInfoRow] {
+        var rows: [DetailInfoRow] = []
         if let source {
-            rows.append(InfoRow(label: "Source", value: source.name, icon: source.icon))
+            rows.append(DetailInfoRow(label: "Source", value: source.name, icon: source.icon))
         }
         switch item.kind {
         case .text:
-            rows.append(InfoRow(label: "Type", value: "Text"))
+            rows.append(DetailInfoRow(label: "Type", value: "Text"))
             if let characters = details.characters {
-                rows.append(InfoRow(label: "Characters", value: characters.formatted()))
+                rows.append(DetailInfoRow(label: "Characters", value: characters.formatted()))
             }
             if let words = details.words {
-                rows.append(InfoRow(label: "Words", value: words.formatted()))
+                rows.append(DetailInfoRow(label: "Words", value: words.formatted()))
             }
         case .image:
-            rows.append(InfoRow(label: "Type", value: "Image"))
+            rows.append(DetailInfoRow(label: "Type", value: "Image"))
             if let size = details.pixelSize {
                 rows.append(
-                    InfoRow(label: "Dimensions", value: "\(Int(size.width))×\(Int(size.height))"))
+                    DetailInfoRow(label: "Dimensions", value: "\(Int(size.width))×\(Int(size.height))"))
             }
             if let bytes = details.fileBytes {
                 rows.append(
-                    InfoRow(
+                    DetailInfoRow(
                         label: "Size", value: Int64(bytes).formatted(.byteCount(style: .file))))
             }
         }
         rows.append(
-            InfoRow(label: "Copied", value: Self.copiedFormatter.string(from: item.createdAt)))
+            DetailInfoRow(label: "Copied", value: Self.copiedFormatter.string(from: item.createdAt)))
         return rows
     }
 

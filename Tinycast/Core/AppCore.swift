@@ -105,6 +105,7 @@ final class AppCore: ObservableObject {
     let snippetTextInjector: SnippetTextInjector
     let hotKeys = HotKeyManager()
     let hyperKeyTap = HyperKeyTap()
+    let fnHotKeyTap = FnHotKeyTap()
     let windowMover = WindowMover()
     let settings: AppSettings
     let favorites = FavoritesStore()
@@ -164,11 +165,13 @@ final class AppCore: ObservableObject {
         hotKeys.onTogglePalette = { [weak self] in self?.togglePalette() }
         hotKeys.onToggleClipboard = { [weak self] in self?.toggleClipboard() }
         hotKeys.onToggleEmoji = { [weak self] in self?.toggleEmoji() }
+        hotKeys.onToggleFiles = { [weak self] in self?.toggleFiles() }
         hotKeys.onRunCustomCommand = { [weak self] id in self?.runCustomCommand(id: id) }
         hotKeys.onRunWindowCommand = { [weak self] id in self?.runWindowCommand(id: id) }
         hotKeys.start(customCommandIDs: Set(customCommands.commands.map(\.id)))
         // Deliberately keeps running while `hotKeys.recordingAction` pauses Carbon: the recorder relies on the tap's rewritten flags to capture Hyper shortcuts.
         hyperKeyTap.start(settings: settings)
+        fnHotKeyTap.start()
 
         snippetsStore.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
@@ -321,13 +324,8 @@ final class AppCore: ObservableObject {
         windowController.hide(restoreFocus: restoreFocus)
     }
 
-    /// True when the palette should render as the slim compact bar: compact mode on, launcher root, empty query, and not force-expanded via the "…" overflow.
-    var paletteIsCollapsed: Bool {
-        settings.compactMode
-            && !palette.forceExpanded
-            && palette.mode == .launcher
-            && palette.query.trimmingCharacters(in: .whitespaces).isEmpty
-    }
+    /// The palette uses a fixed height without collapsing or shrinking to fit content.
+    var paletteIsCollapsed: Bool { false }
 
     /// The compact bar's "…" overflow: expand into the full favorites-pinned launcher without typing.
     func expandFromCompact() {
@@ -823,7 +821,7 @@ final class AppCore: ObservableObject {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(item.path, forType: .string)
-        hud.show(title: "Path Copied", kind: .info)
+        hud.show(message: "Path Copied", kind: .info)
         hidePalette()
     }
 
@@ -831,7 +829,7 @@ final class AppCore: ObservableObject {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.writeObjects([item.url as NSURL])
-        hud.show(title: "File Copied", kind: .info)
+        hud.show(message: "File Copied", kind: .info)
         hidePalette()
     }
 
@@ -848,14 +846,16 @@ final class AppCore: ObservableObject {
     func trashFile(_ item: FileSearchItem) {
         do {
             try FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
-            hud.show(title: "Moved to Trash", kind: .info)
+            hud.show(message: "Moved to Trash", kind: .info)
             fileSearch.search(query: palette.query)
         } catch {
-            showNotice(
-                title: "Could Not Trash Item",
-                message: error.localizedDescription,
-                kind: .error
-            )
+            Task {
+                await showNotice(
+                    title: "Could Not Trash Item",
+                    message: error.localizedDescription,
+                    kind: .error
+                )
+            }
         }
     }
 

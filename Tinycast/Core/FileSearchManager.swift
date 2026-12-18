@@ -4,29 +4,29 @@ import Foundation
 
 /// MainActor manager owning the FSearch socket connection, search dispatching, and debouncing.
 @MainActor
-public final class FileSearchManager: ObservableObject {
-    @Published public private(set) var results: [FileSearchItem] = []
-    @Published public private(set) var isConnected = false
-    @Published public private(set) var isSearching = false
-    @Published public private(set) var tookMicros: UInt64 = 0
-    @Published public private(set) var daemonStatus: FSearchStatus?
-    @Published public private(set) var errorMessage: String?
+final class FileSearchManager: ObservableObject {
+    @Published private(set) var results: [FileSearchItem] = []
+    @Published private(set) var isConnected = false
+    @Published private(set) var isSearching = false
+    @Published private(set) var tookMicros: UInt64 = 0
+    @Published private(set) var daemonStatus: FSearchStatus?
+    @Published private(set) var errorMessage: String?
 
     private let client: FSearchClient
     private var activeTask: Task<Void, Never>?
     private var currentQuery: String = ""
 
-    public init(client: FSearchClient = FSearchClient()) {
+    init(client: FSearchClient = FSearchClient()) {
         self.client = client
     }
 
-    public func start() {
+    func start() {
         Task { [weak self] in
             await self?.checkConnection()
         }
     }
 
-    public func checkConnection() async {
+    func checkConnection() async {
         let running = await client.ensureDaemonRunning()
         isConnected = running
         if running {
@@ -44,7 +44,7 @@ public final class FileSearchManager: ObservableObject {
     }
 
     /// Submits a query to the fsearch daemon with cancellation of superseded searches.
-    public func search(query: String) {
+    func search(query: String) {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard trimmed != currentQuery else { return }
         currentQuery = trimmed
@@ -89,7 +89,7 @@ public final class FileSearchManager: ObservableObject {
         }
     }
 
-    public func clear() {
+    func clear() {
         activeTask?.cancel()
         currentQuery = ""
         results = []

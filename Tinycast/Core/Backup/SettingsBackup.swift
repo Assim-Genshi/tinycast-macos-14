@@ -42,6 +42,7 @@ struct SettingsBackup: Codable {
         var togglePalette: KeyShortcut?
         var toggleClipboard: KeyShortcut?
         var toggleEmoji: KeyShortcut?
+        var toggleFiles: KeyShortcut?
         var apps: [String: KeyShortcut]?
         var panes: [String: KeyShortcut]?
         var customCommands: [String: KeyShortcut]?
@@ -94,6 +95,7 @@ extension SettingsBackup {
         hotkeys.togglePalette = hk.shortcut(for: .togglePalette)
         hotkeys.toggleClipboard = hk.shortcut(for: .toggleClipboard)
         hotkeys.toggleEmoji = hk.shortcut(for: .toggleEmoji)
+        hotkeys.toggleFiles = hk.shortcut(for: .toggleFiles)
         hotkeys.apps = Dictionary(
             uniqueKeysWithValues: hk.boundBundleIDs.compactMap { id in
                 hk.shortcut(for: .app(bundleID: id)).map { (id, $0) }
@@ -245,6 +247,7 @@ extension SettingsBackup {
         if let s = hotkeys.togglePalette { apply(s, .togglePalette) }
         if let s = hotkeys.toggleClipboard { apply(s, .toggleClipboard) }
         if let s = hotkeys.toggleEmoji { apply(s, .toggleEmoji) }
+        if let s = hotkeys.toggleFiles { apply(s, .toggleFiles) }
         for (id, s) in hotkeys.apps ?? [:] { apply(s, .app(bundleID: id)) }
         for (id, s) in hotkeys.panes ?? [:] { apply(s, .settingsPane(bundleID: id)) }
         for (rawID, s) in hotkeys.customCommands ?? [:] {

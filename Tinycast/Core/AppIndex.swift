@@ -44,6 +44,9 @@ struct AppEntry: Identifiable, Hashable, Sendable {
         case .systemSettings:
             return bundleID.map { .settingsPane(bundleID: $0) }
         case .command:
+            if id == CommandID.searchFiles.rawValue {
+                return .toggleFiles
+            }
             return CustomCommand.id(fromEntryID: id).map { .customCommand(id: $0) }
         case .windowCommand:
             return WindowCommandCatalog.command(forEntryID: id).map { .windowCommand(id: $0.id) }

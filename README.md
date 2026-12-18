@@ -31,6 +31,7 @@ CPU churn. Just SwiftUI + AppKit with zero dependencies. It's fast because there
 - **Clipboard history** — text and images, searchable, pasted back into the app you were using.
 - **Snippets** — reusable Markdown templates with dynamic placeholders, arguments, nested references
   and optional keyword expansion.
+- **Whole-disk file search** — instant filename search across your entire disk (~0.1 ms) powered by `fsearch`, with live image previews, text snippets, metadata, and quick file actions (`fn + Space` or tap `fn`).
 - **Global hotkey** — one shortcut summons the palette from anywhere.
 - **Per-app hotkeys** — bind a key to an app; press it to toggle (focus/hide).
 
@@ -51,20 +52,42 @@ automatically on every install and update, so there's nothing to run. (If you do
 directly from Releases instead, clear it once: `xattr -dr com.apple.quarantine
 "/Applications/Tinycast.app"`.)
 
+### Setting up Whole-Disk File Search (`fsearch`)
+
+Tinycast pairs with `fsearch`, an ultra-fast whole-disk search daemon built in Rust. A pre-compiled `fsearch.zip` is provided in each [GitHub Release](https://github.com/abue-ammar/tinycast/releases).
+
+1. **Download & Extract**: Download `fsearch.zip` from the latest release and unzip it:
+   ```sh
+   unzip fsearch.zip -d ~/.local/bin/
+   chmod +x ~/.local/bin/fsearch
+   ```
+   *(Ensure `~/.local/bin` is in your `$PATH` or install to `/usr/local/bin`)*
+
+2. **Install the Background Agent**:
+   Run the installer so the indexer stays updated in the background:
+   ```sh
+   ~/.local/bin/fsearch install --login
+   ```
+
+3. **Grant Full Disk Access**:
+   To index your entire drive (Documents, Downloads, Desktop, etc.):
+   - Open **System Settings → Privacy & Security → Full Disk Access**.
+   - Click `+`, press `⌘ + ⇧ + G`, paste `~/.local/bin/fsearch`, and toggle it on.
+   - Tinycast will automatically communicate with `fsearch` via its local domain socket.
+
 ## Permissions
 
-**Accessibility** — needed when Tinycast pastes or expands text into another app, and the only
-permission snippet keyword expansion needs. You're prompted when you first use a feature that needs
-it; grant access in **System Settings → Privacy & Security → Accessibility**. Snippets ship
-disabled, and keystrokes are matched locally, never stored and never sent anywhere.
+- **Accessibility** — needed when Tinycast pastes or expands text into another app, and for snippet keyword expansion. You're prompted when you first use a feature that needs it; grant access in **System Settings → Privacy & Security → Accessibility**. Snippets ship disabled, and keystrokes are matched locally, never stored and never sent anywhere.
+- **Full Disk Access** *(optional)* — needed for `fsearch` if you want whole-disk file searching beyond non-protected folders.
 
 ## Using it
 
 1. Open **Settings → General** and record a global shortcut to summon Tinycast.
 2. Press it anywhere → the palette floats in. Type to filter, **↵** to launch.
 3. **Tab** switches between Apps and Clipboard; **↑/↓** move, **Esc** dismisses.
-4. **Settings → Shortcuts** — search an app or custom command and record a global shortcut.
-5. **Settings → Snippets** — enable the feature, then create templates with expansion keywords.
+4. **fn** in Tinycast (or global **fn + Space**) jumps straight into **File Search**.
+5. **Settings → Shortcuts** — search an app or custom command and record a global shortcut.
+6. **Settings → Snippets** — enable the feature, then create templates with expansion keywords.
 
 ## Building from source
 

@@ -1,15 +1,15 @@
 import AppKit
 import SwiftUI
 
-public struct FileList: View {
-    public let results: [FileSearchItem]
-    public let selectedID: String?
-    public let scroll: ScrollIntent
-    public let onSelect: (FileSearchItem) -> Void
-    public let onActivate: (FileSearchItem) -> Void
-    public let onActions: (FileSearchItem) -> Void
+struct FileList: View {
+    let results: [FileSearchItem]
+    let selectedID: String?
+    let scroll: ScrollIntent
+    let onSelect: (FileSearchItem) -> Void
+    let onActivate: (FileSearchItem) -> Void
+    let onActions: (FileSearchItem) -> Void
 
-    public init(
+    init(
         results: [FileSearchItem],
         selectedID: String?,
         scroll: ScrollIntent,
@@ -29,7 +29,7 @@ public struct FileList: View {
         selectedID != nil && selectedID == results.first?.id
     }
 
-    public var body: some View {
+    var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -71,71 +71,201 @@ public struct FileList: View {
     }
 }
 
-public struct FileRow: View {
-    public let item: FileSearchItem
-    public let selected: Bool
+struct FileRow: View {
+    let item: FileSearchItem
+    let selected: Bool
 
-    @State private var hovered = false
-
-    private var fill: Color {
-        if selected { return Theme.Colors.selection }
-        if hovered { return Theme.Colors.rowHover }
-        return .clear
+    var body: some View {
+        SplitRow(title: item.name, selected: selected) {
+            thumbnail
+        }
     }
 
-    public var body: some View {
-        HStack(spacing: Theme.Spacing.lg) {
-            FileIconView(item: item)
-                .frame(width: Theme.Size.rowIcon, height: Theme.Size.rowIcon)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.name)
-                    .font(Theme.Typography.rowTitle)
-                    .lineLimit(1)
-                Text(item.abbreviatedParentPath)
-                    .font(Theme.Typography.rowTrailing)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+    @ViewBuilder
+    private var thumbnail: some View {
+        if item.isImage {
+            AsyncThumbnail(url: item.url, maxPixel: 64) { image in
+                image
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: Theme.Size.rowIcon, height: Theme.Size.rowIcon)
+                    .clipShape(
+                        RoundedRectangle(cornerRadius: Theme.Radius.thumbnail, style: .continuous))
+            } placeholder: {
+                GlyphTile(systemName: "photo")
             }
-
-            Spacer()
-
-            if !item.formattedSize.isEmpty {
-                Text(item.formattedSize)
-                    .font(Theme.Typography.rowTrailing)
-                    .foregroundStyle(.secondary)
-            }
-
-            Text(item.formattedDate)
-                .font(Theme.Typography.rowTrailing)
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, Theme.Spacing.md)
-        .padding(.vertical, Theme.Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.row)
-                .fill(fill)
-        )
-        .onHover { isHovered in
-            if AppCore.shared.palette.hoverHighlightArmed {
-                hovered = isHovered
-            } else if !isHovered {
-                hovered = false
-            }
+        } else if item.isDirectory {
+            GlyphTile(systemName: "folder.fill")
+        } else {
+            GlyphTile(systemName: "doc")
         }
     }
 }
 
-public struct FileIconView: View {
-    public let item: FileSearchItem
+struct FilePreview: View {
+    private static let previewMaxPixel: CGFloat = 900
+
+    let item: FileSearchItem?
+
+    var body: some View {
+        if let item {
+            VStack(alignment: .leading, spacing: 0) {
+                content(for: item)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                FileInfoSection(item: item)
+            }
+            .padding(.horizontal, 12)
+        } else {
+            Color.clear
+        }
+    }
+
+    @ViewBuilder
+    private func content(for item: FileSearchItem) -> some View {
+        if item.isImage {
+            AsyncThumbnail(url: item.url, maxPixel: Self.previewMaxPixel) { image in
+                image
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .clipShape(
+                        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                            .strokeBorder(Theme.Colors.cardStroke, lineWidth: 1)
+                    )
+            } placeholder: {
+                Image(systemName: "photo")
+                    .font(.system(.largeTitle))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.tertiary)
+            }
+        } else if item.isTextPreviewable {
+            FileTextPreview(url: item.url)
+        } else {
+            VStack(spacing: Theme.Spacing.md) {
+                FileIconView(item: item, pointSize: 64)
+                    .frame(width: 96, height: 96)
+                Text(item.name)
+                    .font(Theme.Typography.menuRow)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+private struct FileTextPreview: View {
+    let url: URL
+    @State private var text: String?
+
+    var body: some View {
+        Group {
+            if let text {
+                ScrollView {
+                    Text(text)
+                        .font(.system(.subheadline, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .overlayScroller()
+                }
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: url) {
+            text = await loadSnippet(url: url)
+        }
+    }
+
+    private func loadSnippet(url: URL) async -> String {
+        await Task.detached(priority: .userInitiated) {
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return "" }
+            defer { try? handle.close() }
+            let data = handle.readData(ofLength: 32 * 1024)
+            return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .ascii) ?? ""
+        }.value
+    }
+}
+
+private struct FileInfoSection: View {
+    let item: FileSearchItem
+
+    @State private var details = Details()
+
+    private struct Details: Equatable, Sendable {
+        var pixelSize: CGSize?
+    }
+
+    @MainActor private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.doesRelativeDateFormatting = true
+        return formatter
+    }()
+
+    var body: some View {
+        DetailInfoSection(rows: rows)
+            .task(id: item.path) {
+                await loadDetails()
+            }
+    }
+
+    private var rows: [DetailInfoRow] {
+        var rows: [DetailInfoRow] = []
+        rows.append(DetailInfoRow(label: "Kind", value: kindTitle))
+        if let size = details.pixelSize {
+            rows.append(DetailInfoRow(label: "Dimensions", value: "\(Int(size.width)) × \(Int(size.height))"))
+        }
+        if !item.formattedSize.isEmpty {
+            rows.append(DetailInfoRow(label: "Size", value: item.formattedSize))
+        }
+        rows.append(DetailInfoRow(label: "Where", value: item.abbreviatedParentPath))
+        rows.append(DetailInfoRow(label: "Modified", value: Self.dateFormatter.string(from: item.mtime)))
+        return rows
+    }
+
+    private var kindTitle: String {
+        switch item.kind {
+        case .directory: return "Folder"
+        case .link: return "Alias / Link"
+        case .other: return "Other"
+        case .file:
+            let ext = (item.name as NSString).pathExtension.uppercased()
+            return ext.isEmpty ? "File" : "\(ext) File"
+        }
+    }
+
+    private func loadDetails() async {
+        let url = item.url
+        let isImg = item.isImage
+        details = await Task.detached(priority: .userInitiated) {
+            var details = Details()
+            if isImg {
+                details.pixelSize = ImageThumbnail.pixelSize(of: url)
+            }
+            return details
+        }.value
+    }
+}
+
+struct FileIconView: View {
+    let item: FileSearchItem
+    var pointSize: CGFloat = 16
     @State private var image: NSImage?
 
-    public init(item: FileSearchItem) {
+    init(item: FileSearchItem, pointSize: CGFloat = 16) {
         self.item = item
+        self.pointSize = pointSize
         _image = State(initialValue: IconCache.cached(forFile: item.path))
     }
 
-    public var body: some View {
+    var body: some View {
         Group {
             if let image {
                 Image(nsImage: image)
@@ -143,7 +273,7 @@ public struct FileIconView: View {
                     .aspectRatio(contentMode: .fit)
             } else {
                 Image(systemName: item.kind.systemImage)
-                    .font(.system(size: 16))
+                    .font(.system(size: pointSize))
                     .foregroundStyle(.secondary)
             }
         }
@@ -153,8 +283,9 @@ public struct FileIconView: View {
     }
 }
 
-public enum FileActionsMenu {
-    public static func content(item: FileSearchItem, core: AppCore) -> PopoverMenuContent {
+@MainActor
+enum FileActionsMenu {
+    static func content(item: FileSearchItem, core: AppCore) -> PopoverMenuContent {
         let openTitle = item.isDirectory ? "Open Folder" : "Open File"
         var items: [PopoverMenuItem] = [
             PopoverMenuItem(title: openTitle, systemImage: "arrow.up.forward.app", shortcut: "↵") {

@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-public enum FSearchError: Error, LocalizedError, Sendable {
+enum FSearchError: Error, LocalizedError, Sendable {
     case socketPathTooLong
     case connectionFailed(String)
     case writeFailed(String)
@@ -10,7 +10,7 @@ public enum FSearchError: Error, LocalizedError, Sendable {
     case daemonNotRunning
     case badResponse
 
-    public var errorDescription: String? {
+    var errorDescription: String? {
         switch self {
         case .socketPathTooLong:
             return "FSearch socket path is too long."
@@ -30,43 +30,43 @@ public enum FSearchError: Error, LocalizedError, Sendable {
     }
 }
 
-public struct FSearchHitRaw: Codable, Sendable {
-    public let kind: String
-    public let mtime: UInt32
-    public let path: String
-    public let score: Int
-    public let size: UInt64
+struct FSearchHitRaw: Codable, Sendable {
+    let kind: String
+    let mtime: UInt32
+    let path: String
+    let score: Int
+    let size: UInt64
 }
 
-public struct FSearchResponse: Codable, Sendable {
-    public let ok: Bool
-    public let took_us: UInt64?
-    public let hits: [FSearchHitRaw]?
-    public let error: String?
-    public let id: Int?
+struct FSearchResponse: Codable, Sendable {
+    let ok: Bool
+    let took_us: UInt64?
+    let hits: [FSearchHitRaw]?
+    let error: String?
+    let id: Int?
 }
 
-public struct FSearchStatus: Codable, Sendable {
-    public let ok: Bool
-    public let entries: Int?
-    public let dirs: Int?
-    public let overlay: Int?
-    public let event_id: UInt64?
-    public let index_bytes: Int?
-    public let full_disk_access: Bool?
-    public let owner: Bool?
-    public let error: String?
+struct FSearchStatus: Codable, Sendable {
+    let ok: Bool
+    let entries: Int?
+    let dirs: Int?
+    let overlay: Int?
+    let event_id: UInt64?
+    let index_bytes: Int?
+    let full_disk_access: Bool?
+    let owner: Bool?
+    let error: String?
 }
 
 /// Thread-safe client communicating with the `fsearch` daemon over a Unix Domain Socket.
 /// Foundation + Darwin only so it compiles standalone in test harnesses.
-public actor FSearchClient {
+actor FSearchClient {
     private let socketPath: String
     private var fd: Int32 = -1
     private var readBuffer = Data()
     private var nextQueryID: Int = 1
 
-    public init(socketPath: String? = nil) {
+    init(socketPath: String? = nil) {
         if let socketPath {
             self.socketPath = socketPath
         } else {
@@ -82,14 +82,14 @@ public actor FSearchClient {
     }
 
     /// Check daemon status or ping to verify connection.
-    public func status() async throws -> FSearchStatus {
+    func status() async throws -> FSearchStatus {
         let req = try JSONSerialization.data(withJSONObject: ["op": "status"])
         let line = try sendLine(req)
         return try JSONDecoder().decode(FSearchStatus.self, from: line)
     }
 
     /// Execute a file search query.
-    public func search(query: String, limit: Int = 50) async throws -> (items: [FileSearchItem], tookMicros: UInt64) {
+    func search(query: String, limit: Int = 50) async throws -> (items: [FileSearchItem], tookMicros: UInt64) {
         let queryID = nextQueryID
         nextQueryID += 1
 
@@ -122,7 +122,7 @@ public actor FSearchClient {
     }
 
     /// Attempt to launch the daemon if not currently reachable.
-    public func ensureDaemonRunning() async -> Bool {
+    func ensureDaemonRunning() async -> Bool {
         if (try? await status()) != nil {
             return true
         }
@@ -249,9 +249,8 @@ public actor FSearchClient {
         let home = NSHomeDirectory()
         let candidatePaths = [
             "\(home)/.local/bin/fsearch",
-            "/usr/local/bin/fsearch",
             "/opt/homebrew/bin/fsearch",
-            "/Users/assimgenshi/Documents/2.coding project/fsearch/target/release/fsearch"
+            "/usr/local/bin/fsearch"
         ]
 
         let fm = FileManager.default

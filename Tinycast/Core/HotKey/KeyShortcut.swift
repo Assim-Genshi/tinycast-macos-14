@@ -6,18 +6,28 @@ struct KeyShortcut: Hashable, Sendable {
     let carbonKeyCode: Int
     let carbonModifiers: Int
 
+    static let fnModifierMask = 1 << 23
+
+    static let defaultToggleFiles = KeyShortcut(
+        carbonKeyCode: kVK_Space,
+        carbonModifiers: fnModifierMask
+    )
+
     init(carbonKeyCode: Int, carbonModifiers: Int) {
         self.carbonKeyCode = carbonKeyCode
-        // Mask to the four real modifiers so equality (and conflict detection) isn't thrown off by device-dependent bits older builds may have stored.
-        self.carbonModifiers = carbonModifiers & Self.allModifiers
+        // Mask to the four real modifiers plus fn so equality isn't thrown off by device-dependent bits.
+        self.carbonModifiers = carbonModifiers & (Self.allModifiers | Self.fnModifierMask)
     }
 
-    /// Captures a shortcut from a key-down event, or `nil` if unbindable: a global hotkey needs one of ⌘⌥⌃ (⇧ alone shadows typing), except function keys which are fine standalone.
+    /// Captures a shortcut from a key-down event, or `nil` if unbindable: a global hotkey needs one of ⌘⌥⌃ or fn, except function keys which are fine standalone.
     init?(keyCode: Int, modifierFlags: NSEvent.ModifierFlags) {
+        let isFn = modifierFlags.contains(.function)
         let flags = modifierFlags.intersection([.command, .option, .control, .shift])
-        let hasCommandingModifier = !flags.isDisjoint(with: [.command, .option, .control])
+        let hasCommandingModifier = !flags.isDisjoint(with: [.command, .option, .control]) || isFn
         guard hasCommandingModifier || Self.isFunctionKey(keyCode) else { return nil }
-        self.init(carbonKeyCode: keyCode, carbonModifiers: Self.carbonModifiers(from: flags))
+        var carbon = Self.carbonModifiers(from: flags)
+        if isFn { carbon |= Self.fnModifierMask }
+        self.init(carbonKeyCode: keyCode, carbonModifiers: carbon)
     }
 
     /// One string per keycap in canonical macOS order (⌃⌥⇧⌘) with the key glyph last, feeding the launcher rows and settings recorder.
@@ -60,6 +70,7 @@ struct KeyShortcut: Hashable, Sendable {
         if carbonModifiers & optionKey != 0 { flags.insert(.option) }
         if carbonModifiers & shiftKey != 0 { flags.insert(.shift) }
         if carbonModifiers & cmdKey != 0 { flags.insert(.command) }
+        if carbonModifiers & Self.fnModifierMask != 0 { flags.insert(.function) }
         return flags
     }
 
@@ -69,6 +80,7 @@ struct KeyShortcut: Hashable, Sendable {
         if flags.contains(.option) { carbon |= optionKey }
         if flags.contains(.shift) { carbon |= shiftKey }
         if flags.contains(.command) { carbon |= cmdKey }
+        if flags.contains(.function) { carbon |= fnModifierMask }
         return carbon
     }
 
@@ -87,9 +99,10 @@ struct KeyShortcut: Hashable, Sendable {
         return [HyperKeyPhysicalKey.hyperGlyph] + modifierSymbols(from: flags.subtracting(hyperSet))
     }
 
-    /// Modifier symbols in the fixed ⌃⌥⇧⌘ order every macOS surface uses.
+    /// Modifier symbols in the fixed fn ⌃⌥⇧⌘ order.
     static func modifierSymbols(from flags: NSEvent.ModifierFlags) -> [String] {
         var symbols: [String] = []
+        if flags.contains(.function) { symbols.append("fn") }
         if flags.contains(.control) { symbols.append("⌃") }
         if flags.contains(.option) { symbols.append("⌥") }
         if flags.contains(.shift) { symbols.append("⇧") }
@@ -179,6 +192,7 @@ enum HotKeyAction: Hashable, Sendable {
     case togglePalette
     case toggleClipboard
     case toggleEmoji
+    case toggleFiles
     case app(bundleID: String)
     case settingsPane(bundleID: String)
     case customCommand(id: UUID)
@@ -190,6 +204,7 @@ enum HotKeyAction: Hashable, Sendable {
         case .togglePalette: "KeyboardShortcuts_togglePalette"
         case .toggleClipboard: "KeyboardShortcuts_toggleClipboard"
         case .toggleEmoji: "KeyboardShortcuts_toggleEmoji"
+        case .toggleFiles: "KeyboardShortcuts_toggleFiles"
         case .app(let bundleID): "KeyboardShortcuts_appHotkey." + bundleID
         case .settingsPane(let bundleID): "KeyboardShortcuts_paneHotkey." + bundleID
         case .customCommand(let id):

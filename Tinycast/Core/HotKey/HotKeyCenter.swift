@@ -65,6 +65,8 @@ final class HotKeyCenter {
 
     private func activate(_ id: String) {
         guard var entry = entries[id], entry.ref == nil else { return }
+        // Carbon doesn't support the fn modifier; these are captured via event tap.
+        if entry.shortcut.carbonModifiers & KeyShortcut.fnModifierMask != 0 { return }
         installEventHandlerIfNeeded()
         var ref: EventHotKeyRef?
         let error = RegisterEventHotKey(
