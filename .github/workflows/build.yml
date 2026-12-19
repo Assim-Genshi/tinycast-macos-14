@@ -1,0 +1,179 @@
+name: Build App
+
+run-name: "Build Tinycast · ${{ inputs.configuration || 'Release' }} · ${{ inputs.architecture || 'universal' }} #${{ github.run_number }}"
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: "Build configuration"
+        type: choice
+        options: [Release, Debug]
+        default: Release
+      architecture:
+        description: "Target architecture"
+        type: choice
+        options: [universal, arm64, x86_64]
+        default: universal
+      version:
+        description: "Optional version override (leave empty to use project version)"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-app-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  build:
+    name: Build Tinycast DMG
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select Xcode 16
+        run: |
+          XCODE_PATH="$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$XCODE_PATH" ]; then
+            echo "Using $XCODE_PATH"
+            echo "DEVELOPER_DIR=$XCODE_PATH/Contents/Developer" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No Xcode 16.x found; falling back to default runner Xcode."
+          fi
+
+      - name: Build app
+        env:
+          INPUT_CONFIGURATION: ${{ inputs.configuration }}
+          INPUT_ARCHITECTURE: ${{ inputs.architecture }}
+          INPUT_VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+
+          CONFIG="${INPUT_CONFIGURATION:-Release}"
+          ARCH="${INPUT_ARCHITECTURE:-universal}"
+          VERSION="${INPUT_VERSION:-}"
+
+          ARGS=(
+            -project Tinycast.xcodeproj
+            -scheme Tinycast
+            -configuration "$CONFIG"
+            -derivedDataPath "$RUNNER_TEMP/DerivedData"
+            CODE_SIGN_STYLE=Manual
+            CODE_SIGN_IDENTITY="-"
+            OTHER_CODE_SIGN_FLAGS="--timestamp=none"
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+          )
+
+          if [ -n "$VERSION" ]; then
+            ARGS+=(MARKETING_VERSION="$VERSION")
+          fi
+
+          case "$ARCH" in
+            universal) ARGS+=(ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO) ;;
+            arm64)     ARGS+=(ARCHS="arm64" ONLY_ACTIVE_ARCH=YES) ;;
+            x86_64)    ARGS+=(ARCHS="x86_64" ONLY_ACTIVE_ARCH=NO) ;;
+            *)
+              echo "::error::Unsupported architecture: $ARCH"
+              exit 1
+              ;;
+          esac
+
+          xcodebuild "${ARGS[@]}" build
+
+      - name: Verify and package DMG
+        id: pkg
+        env:
+          INPUT_CONFIGURATION: ${{ inputs.configuration }}
+          INPUT_ARCHITECTURE: ${{ inputs.architecture }}
+        run: |
+          set -euo pipefail
+
+          CONFIG="${INPUT_CONFIGURATION:-Release}"
+          ARCH="${INPUT_ARCHITECTURE:-universal}"
+          PRODUCTS="$RUNNER_TEMP/DerivedData/Build/Products/${CONFIG}"
+          APP="$(find "$PRODUCTS" -maxdepth 1 -name "*.app" -print -quit)"
+
+          if [ -z "$APP" ]; then
+            echo "::error::No .app bundle found in $PRODUCTS"
+            exit 1
+          fi
+
+          PLIST="$APP/Contents/Info.plist"
+          APP_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$PLIST")"
+          EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$PLIST")"
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")"
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
+          MIN_MACOS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST")"
+
+          codesign --verify --deep --strict "$APP"
+          ARCH_INFO="$(lipo -info "$APP/Contents/MacOS/$EXECUTABLE")"
+          echo "$ARCH_INFO"
+
+          SAFE_NAME="${APP_NAME// /-}"
+          DMG_FILE="${SAFE_NAME}-${VERSION}-${ARCH}.dmg"
+          ARTIFACT_NAME="${SAFE_NAME}-${VERSION}-${ARCH}-${CONFIG}"
+
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf "$STAGE"' EXIT
+          cp -R "$APP" "$STAGE/"
+          ln -s /Applications "$STAGE/Applications"
+
+          mkdir -p dist
+          hdiutil create \
+            -volname "$APP_NAME" \
+            -srcfolder "$STAGE" \
+            -ov \
+            -fs HFS+ \
+            -format UDZO \
+            "dist/${DMG_FILE}"
+
+          {
+            echo "app_name=${APP_NAME}"
+            echo "bundle_id=${BUNDLE_ID}"
+            echo "version=${VERSION}"
+            echo "min_macos=${MIN_MACOS}"
+            echo "dmg_file=${DMG_FILE}"
+            echo "artifact_name=${ARTIFACT_NAME}"
+            echo "arch_info=${ARCH_INFO}"
+            echo "configuration=${CONFIG}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.pkg.outputs.artifact_name }}
+          path: dist/${{ steps.pkg.outputs.dmg_file }}
+          archive: false
+          retention-days: 30
+
+      - name: Write build summary
+        run: |
+          {
+            echo "### Build Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| App | \`${{ steps.pkg.outputs.app_name }}.app\` |"
+            echo "| Version | \`${{ steps.pkg.outputs.version }}\` (build \`${{ github.run_number }}\`) |"
+            echo "| Configuration | \`${{ steps.pkg.outputs.configuration }}\` |"
+            echo "| Bundle ID | \`${{ steps.pkg.outputs.bundle_id }}\` |"
+            echo "| Minimum macOS | \`${{ steps.pkg.outputs.min_macos }}\` |"
+            echo "| Architectures | \`${{ steps.pkg.outputs.arch_info }}\` |"
+            echo "| DMG | \`${{ steps.pkg.outputs.dmg_file }}\` |"
+            echo ""
+            echo "This build is **ad-hoc signed** (no secrets required). After moving it to \`/Applications\`, clear the quarantine flag once before launching:"
+            echo ""
+            echo '```sh'
+            echo "xattr -dr com.apple.quarantine \"/Applications/${{ steps.pkg.outputs.app_name }}.app\""
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
